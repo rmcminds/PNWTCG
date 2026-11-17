@@ -1,0 +1,19 @@
+---
+title: "Tabulate areas"
+categories: [R, Python, GIS, ArcGIS]
+date: "2026-11-17"
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
+---
+
+# The datasets
+
+1. A categorical raster
+2. Reporting unit polygons
+3. Polygon masks
+
+# R workflow
+
+
+# Python + ArcPro workflow

@@ -1,5 +1,10 @@
 ---
 title: "Finding Source Code"
+categories: [R, S3, S4, R6]
+date: "2026-07-09"
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
 ---
 
 Sometimes, the documentation doesn't tell you everything you need to know. You need to get elbow-deep in the code

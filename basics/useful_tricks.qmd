@@ -1,5 +1,9 @@
 ---
 title: "Useful tricks"
+date: "2026-08-24"
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
 ---
 
 # dput() !

@@ -1,0 +1,34 @@
+---
+title: "Agenda"
+format:
+  html:
+    title-block-style: none
+---
+
+::: {style="text-align: center;"}
+
+# PNW Tribal Coding Group *Draft* Agenda
+
+Use the links at the bottom of the page to make suggested edits or start a discussion via GitHub issues.
+
+### December 4th, 2026, 11:00am-12:30pm PST
+
+:::
+
+### Agenda
+
+1. Welcome and introductions
+2. Open questions and announcements
+3. Open problem solving time (everyone please come with a coding-related question that we can solve as a group!)
+4. Any feedback on IT reasoning or concerns about GitHub, git, or code sharing in general?
+5. [Automating GIS tasks](../../../GIS/clip_mask_tabulate.qmd) with R (SF/Terra/etc) and Python + ArcPro
+
+
+### FYI
+
+In addition to this week's GIS vignette, I have also added a couple more pages to the site:
+
+1. A rough overview of different [coding languages](../../../basics/coding_languages.qmd) that may be relevant to the group
+2. A rough overview of different [file formats](../../../basics/file_formats.qmd) that may be relevant
+
+I also still encourage feedback on future topics via the [agenda ideas](../../agenda_ideas.qmd) page, and additions to the [useful_tricks](../../../basics/useful_tricks.qmd) or other pages.

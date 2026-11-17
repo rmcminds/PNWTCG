@@ -80,11 +80,24 @@ render_sidebar_dir <- function(d, indent) {
   lines
 }
 
-root_files <- sort(qmd_files[dirname(qmd_files) == "."])
-cat(sprintf('      - %s\n', vapply(root_files, yaml_quote, character(1))),
-    file = "_quarto.yml", append = TRUE, sep = "")
-for (d in sort(top_dirs)) {
+preferred_dirs <- c("basics", "self-help", "meeting_materials", "base_vs_tidy", "GIS")
+priority_dirs <- preferred_dirs[preferred_dirs %in% top_dirs]
+root_files <- qmd_files[dirname(qmd_files) == "."]
+remaining_items <- c(setdiff(top_dirs, priority_dirs), root_files)
+remaining_items <- remaining_items[
+  order(tolower(sub("\\.qmd$", "", basename(remaining_items))), remaining_items)
+]
+
+for (d in priority_dirs) {
   cat(render_sidebar_dir(d, 6L), file = "_quarto.yml", append = TRUE, sep = "")
+}
+for (item in remaining_items) {
+  if (item %in% top_dirs) {
+    cat(render_sidebar_dir(item, 6L), file = "_quarto.yml", append = TRUE, sep = "")
+  } else {
+    cat(sprintf('      - %s\n', yaml_quote(item)),
+        file = "_quarto.yml", append = TRUE, sep = "")
+  }
 }
 
 # append more static contents

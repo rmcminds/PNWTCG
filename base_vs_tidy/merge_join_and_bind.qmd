@@ -1,5 +1,10 @@
 ---
 title: "Merge, Join, and Bind"
+categories: [R, base-R, tidyverse, dplyr, data-processing]
+date: "2026-09-08"
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
 ---
 
 We have two data frames, `df1` and `df2`, that we want to combine.

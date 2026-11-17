@@ -1,0 +1,92 @@
+---
+title: "Overview of common coding languages"
+date: "2026-11-10"
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
+---
+
+# High-level languages
+
+High-level coding languages are meant to be easier to read, e.g. closer to natural language and more intuitive to non-coders. They tend to work interactively, e.g. you can type code into the console and run it immediately. The big tradeoff is computational efficiency - it takes work to translate natural-language code into the 1's and 0's that your computer actually uses. So they often leave 'big' operations to other languages: for instance, if you need to process a 100GB data file, you might be able to do so in R, but the functions you use will probably be dispatched to code written in a lower-level language like C. And if you need to iterate over the rows in that file with a novel algorithm that you write in a high-level language, then it may take a verrrry lonnnng timmmme.
+
+## R
+
+Created for statistics; has a huge user base in many scientific fiels, including biology and ecology.
+Very flexible; many high-level features that make it easy for non-coders to get things working (including mathematical statements that look like standard math equations and 'smart' features to make code look more like natural language, such as 'non-standard evaluation'). Some of these features are exactly what 'real coders' consider flaws: there are 10,000 ways to do anything, and patterns like nonstandard evaluation make code a bit more context-dependent (eg what the code will do is more ambiguous unless you are very familiar with a particular develoment environment, like 'base R' vs 'tidyverse' vs 'data.table'). Lots of GIS packages and abilities, but interacting with ESRI is not the smoothest.
+
+## Python
+
+The 'real coders\'' high-level language. Slightly newer than R, developed with similar goals but by hardcore software engineers. Stricter community standards about there being only one right way to do something; meaning code is more standardized. Widely used in general software development, and also heavily favored by machine learning (decades before LLMs and modern 'AI') communities and some other scientific disciplines. Very useful for GIS when interacting with ESRI tools.
+
+## Matlab
+
+Proprietary software with ease of use and syntax very similar to R. Historically much easier to use to create interactive plots, and some highly efficient statistical algorithms mean you'll run into it in some stats, biology, and other circles. Have to pay for that license, though...
+
+## Julia
+
+A modern competitor to R. Essentially attempting to learn all the lessons from R's detractors, making it a 'serious' language with a familiar syntax. One of the major benefits is computational speed - without getting into details, it's simply more efficient than R at running things interactively (so can be a good compromise compared to writing something in C and calling it from R). There may be a future where many fields move away from R and toward Julia, so it's something to keep on your radar. My favorite thing about Julia is that it natively supports greek letters - so you can write mathematical equations in a much prettier and more natural way! (eg instead of R's `alpha + beta * X` you can actually write `α + β * X`)
+
+## Javascript / TypeScript
+
+## Ruby
+
+# Markup languages
+
+## Markdown
+
+## Quarto Markdown (& other 'notebooks' like RMarkdown, iPython, Jupyter)
+
+## LaTeX
+
+## HTML
+
+Often used in a multiple-language environment alongside CSS (Cascading Style Sheets), Javascript (browser-based interactivity), PHP or Ruby (server-based interactivity), and others.
+
+## See also: other document formats, like Word & PDF
+
+# Probabilistic Programming Languages
+
+## Stan
+
+## Jags
+
+## BUGS/WinBUGS
+
+## PyMC
+
+## See also: other statistics frameworks (LAVAAN, INLM, tensorflow...)
+
+# Shell languages
+
+## Unix Shells (SH, BASH, ZSH, etc.)
+
+MacOS & Linux (including Ubuntu, a common desktop computer operating system; and things like RedHat, a common computational cluster system). Makes Macs very convenient for scientific coders, because most scientific software is written with open source tools and targeted primarily for Linux systems (like 'supercomputer' clusters); and these tools are much easier to install and interact with on a Mac than Windows. It also means filepaths are nicer to work with on Macs and Linux, because the backslash character (`\`) has a special meaning in many programming languages, which were developed in Unix environments that use the forward slash (`/`) in file paths. So Windows-style file paths with backslashes need to be 'escaped' in R and other languages; a common headache and source of bugs and messy code.
+
+## PowerShell
+
+Windows shell
+
+# Low(er)-level languages
+
+These languages make the user do a lot more manual work, like explicitly declaring variable types, managing memory, etc. They are often 'compiled' into even lower-level machine code, which makes their runtime much more efficient (faster & potentially less memory). Compilation itself can take a considerable amount of time, so these languages are usually used to create the nuts and bolts algorithms that are run over and over again: a single long compile time and then quick runtimes compared to relatively slow but immediate interpretive use.
+
+## C++
+
+## Rust
+
+## See also: OpenCL, CUDA
+
+# Database / data processing languages
+
+## SQL
+
+## MySql
+
+## AWK
+
+As a bioinfomatician I loved awk. It and `sed` are often used more like specific text processing tools in a shell environment, but they are really languages of their own. High-speed text file processing.
+
+## [See also](./file_formats.qmd): data serialization formats (YAML, JSON, CSV, TSV, XML, parquet, geojson, xlsx...) and compressed data formats (zip, tar, gzip)
+
+## See also also: webfetch APIs (HTTP)

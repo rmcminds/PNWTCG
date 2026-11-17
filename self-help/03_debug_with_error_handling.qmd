@@ -1,5 +1,10 @@
 ---
 title: "Debugging with error handling"
+categories: [R, error-handling, debugging]
+date: "2026-07-14"
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
 execute:
   error: true
 ---

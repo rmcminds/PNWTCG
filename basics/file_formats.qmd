@@ -1,0 +1,61 @@
+---
+title: "Common file formats"
+date: "2026-11-10"
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
+---
+
+File formats are basically just sets of standards for how data is encoded. Our operating systems often make them abstract in a way that makes it seem like files with different 'extensions' (e.g. `.docx` vs `.txt`) are inherently different things, but these extensions are themselves simply naming conventions that may or may not match the underlying format of a file. For instance, you can create a file in Notepad and type any text in it, and save it with any extension you want (.txt, .tsv, .R, .txt.tsv, .virus) - if you open it again in an IDE like Positron, it will still see that it is just text.
+
+# Text-based formats
+
+Information is simply encoded as text, which is interpretted by different tools according to the expected format. There are often different levels of standardization. For instance, a tab-delimitted file may always separate columns using a tab character, but doesn't necessarily have a standard way to format datetime strings. You can make up your own format to signal different standards: I'm going to use `.tsvidate` to signal that all dates in my table are stored as integers in the format `YYYYMMDD` (not really).
+
+## .txt
+
+## .md, .Rmd, .qmd
+
+## .R, .py, .stan
+
+## .csv, .tsv
+
+CSV usually stands for 'comma-separated values', but beware: this is not always true internationally. In France, they interpret it as 'character-separated values' (many R functions would call this more generic category simply 'delimited'), and they use semicolons as the delimiter. TSV is tab-delimitted (my preference, because I often want to put text that contains commas in some columns). There are variants of each that require, encourage, or allow all fields to be wrapped in quotes so you don't have to 'escape' the delimitter character to include it in a field literally (which means you pretty much always have to escape quotes to store them literally...)
+
+## .yml, .yaml
+
+## .json (and .geojson)
+
+## .xml
+
+# Binary formats
+
+If you open one of these in a text editor, it will be gibberish! These formats are encoded at a low-level that is often more compact than text, but requires special tools to interpret.
+
+## .zip
+
+Windows-standard compression format. Can be a single compressed file or an entire directory of compressed files.
+
+## .gz
+
+Unix-standard compressed data format. Often used as a second or third extension (e.g. mydata.csv.gz might be a compressed version of a csv file). There are different 'levels' of compression for gzipped files; higher levels of compression take more time to perform the compression but are always lossless. Perhaps counterintuitively, it can actually be faster to use compressed files than raw files, because although it takes time to do the compression, 'inflation' is pretty cheap, and reading a smaller file from the disk can save a lot of time. We gzip pretty much everything in bioinformatics workflows because it saves storage space AND makes followup analyses faster.
+
+## .tar
+
+Unix-standard bundle of files. Pretty much always used in combination with gzip to make directories of files easier to share or cleaner to archive (allmydata.tar.gz or allmydata.tgz might be an entire directory of files that have been packaged into a single tar file, and then compressed)
+
+## .docx, .xlsx, ...
+
+Zip files with extra specs. You can change the extension of a .docx to .zip and then unzip it to find a directory full of a standard set of files in text-based formats (like .xml)
+
+## .shp.zip, .shz
+
+A shapefile directory that has been packaged and compressed with zip so it can be shared and referred to as a single file.
+
+## .sqlite, .db, .geopackage
+
+SQLite database files on Windows, macOS, and Linux, respectively.
+
+## .parquet (and .geoparquet)
+
+# See also: computationally efficient data structures (column-major vs row-major rectangular data; memory locality, etc.)
