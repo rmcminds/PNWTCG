@@ -35,43 +35,73 @@ server <- function(input, output) {
     edges = edges_blank
   )
 
+  observeEvent(input$nodes_file, {
+    req(input$nodes_file$datapath)
+    net$nodes_base <- read.delim(
+      input$nodes_file$datapath,
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+    net$nodes <- net$nodes_base
+  })
+
+  observeEvent(input$edges_file, {
+    req(input$edges_file$datapath)
+    net$edges_base <- read.delim(
+      input$edges_file$datapath,
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+    net$edges <- net$edges_base
+  })
+
   output$network <- renderVisNetwork({
     visNetwork(net$nodes_base, net$edges_base) |> 
       visOptions(manipulation = list(enabled = TRUE)) |> 
       visNodes(physics = FALSE)
   })
 
-  # if a node is changed in the network, update dataset
   observeEvent(input$network_graphChange, {
+    event <- input$network_graphChange
+    nodes <- net$nodes
+    edges <- net$edges
 
-    if (input$network_graphChange$cmd == 'deleteElements') {
-      net$nodes <- net$nodes[!net$nodes$id %in% unlist(input$network_graphChange$nodes),]
-      net$edges <- net$edges[!net$edges$id %in% unlist(input$network_graphChange$edges),]
+    if (event$cmd == "deleteElements") {
+      deleted_nodes <- unlist(event$nodes, use.names = FALSE)
+      deleted_edges <- unlist(event$edges, use.names = FALSE)
+      net$nodes <- nodes[!nodes$id %in% deleted_nodes, , drop = FALSE]
+      net$edges <- edges[!edges$id %in% deleted_edges, , drop = FALSE]
       return()
     }
 
-    sharednames <- colnames(net$nodes)[colnames(net$nodes) %in% names(input$network_graphChange)]
-    if (input$network_graphChange$cmd == 'addNode') {
-      net$nodes[nrow(net$nodes)+1,sharednames] <- unlist(input$network_graphChange[sharednames])
-    }
-    if (input$network_graphChange$cmd == 'addEdge') {
-      net$edges[nrow(net$edges)+1,sharednames] <- unlist(input$network_graphChange[sharednames])
-    }
-    if (input$network_graphChange$cmd == 'editNode') {
-      net$nodes[net$nodes$id == input$network_graphChange$id, sharednames] <- unlist(input$network_graphChange[sharednames])
-    }
-    if (input$network_graphChange$cmd == 'editEdge') {
-      net$edges[net$edges$id == input$network_graphChange$id, sharednames] <- unlist(input$network_graphChange[sharednames])
+    update_data <- function(data, command) {
+      fields <- intersect(names(data), names(event))
+      if (!length(fields)) return(data)
+
+      values <- unlist(event[fields], use.names = TRUE)
+      if (command %in% c("addNode", "addEdge")) {
+        new_row <- as.data.frame(
+          as.list(values),
+          stringsAsFactors = FALSE,
+          optional = TRUE
+        )
+        names(new_row) <- fields
+        for (field in setdiff(names(data), fields)) new_row[[field]] <- NA
+        return(rbind(data, new_row[names(data)]))
+      }
+
+      if (command %in% c("editNode", "editEdge")) {
+        rows <- which(data$id == event$id)
+        if (length(rows)) data[rows, fields] <- as.list(values)
+      }
+      data
     }
 
-    })
-
-  observe({
-    req(input$nodes_file, input$edges_file)
-    net$nodes_base <- read.table(input$nodes_file$datapath, header=TRUE, sep='\t')
-    net$edges_base <- read.table(input$edges_file$datapath, header=TRUE, sep='\t')
-    net$nodes <- net$nodes_base
-    net$edges <- net$edges_base
+    if (event$cmd %in% c("addNode", "editNode")) {
+      net$nodes <- update_data(nodes, event$cmd)
+    } else if (event$cmd %in% c("addEdge", "editEdge")) {
+      net$edges <- update_data(edges, event$cmd)
+    }
   })
 
   output$save_file <- downloadHandler(
@@ -79,15 +109,22 @@ server <- function(input, output) {
       paste0("network_", Sys.Date(), ".zip")
     },
     content = function(file) {
-
-      tmpdir <- tempdir()
-      write.table(net$nodes, file.path(tmpdir, 'nodes.tsv'), quote = FALSE, sep = '\t', row.names = FALSE)
-      write.table(net$edges, file.path(tmpdir, 'edges.tsv'), quote = FALSE, sep = '\t', row.names = FALSE)
-
+      tmpdir <- tempfile("network-")
+      dir.create(tmpdir)
+      on.exit(unlink(tmpdir, recursive = TRUE), add = TRUE)
+      write.table(
+        net$nodes, file.path(tmpdir, "nodes.tsv"),
+        quote = FALSE, sep = "\t", row.names = FALSE
+      )
+      write.table(
+        net$edges, file.path(tmpdir, "edges.tsv"),
+        quote = FALSE, sep = "\t", row.names = FALSE
+      )
       zip::zip(
         zipfile = file,
-        files   = list.files(tmpdir, full.names = TRUE),
-        mode    = "cherry-pick"
+        files = c("nodes.tsv", "edges.tsv"),
+        root = tmpdir,
+        mode = "mirror"
       )
     }
   )

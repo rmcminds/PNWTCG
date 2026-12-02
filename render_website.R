@@ -13,6 +13,7 @@ qmd_files <- qmd_files[
 ]
 
 dirs <- sort(unique(dirname(qmd_files)))
+yaml_quote <- function(x) encodeString(x, quote = '"')
 
 repo_remote <- system2("git", c("remote", "get-url", "origin"), stdout = TRUE, stderr = FALSE)
 if (!is.null(attr(repo_remote, "status")) && attr(repo_remote, "status") != 0L) {
@@ -31,27 +32,32 @@ if (grepl("^ssh://git@github\\.com/", repo_base_url)) {
 }
 
 # create static yml contents
-cat(
-'project:
-  type: website
-  output-dir: scratch/site
-
-filters:
-  - output-styling
-
-website:
-  title: "The Pacific Northwest Tribal Coding Group"
-  search: true
-  navbar:
-    left:
-      - href: index.qmd
-        text: Home
-  sidebar:
-    style: docked
-    search: true
-    contents:
-', file = "_quarto.yml"
-)
+writeLines(c(
+  "project:",
+  "  type: website",
+  "  output-dir: scratch/site",
+  "  execute-dir: file",
+  "  render:",
+  sprintf("    - %s", vapply(c("index.qmd", qmd_files), yaml_quote, character(1))),
+  "",
+  "execute:",
+  "  freeze: auto",
+  "",
+  "filters:",
+  "  - output-styling",
+  "",
+  "website:",
+  '  title: "The Pacific Northwest Tribal Coding Group"',
+  "  search: true",
+  "  navbar:",
+  "    left:",
+  "      - href: index.qmd",
+  "        text: Home",
+  "  sidebar:",
+  "    style: docked",
+  "    search: true",
+  "    contents:"
+), "_quarto.yml")
 
 # Build every directory level represented by the Quarto files.
 all_dirs <- unique(unlist(lapply(dirs, function(d) {
@@ -60,8 +66,6 @@ all_dirs <- unique(unlist(lapply(dirs, function(d) {
   vapply(seq_along(parts), function(i) paste(parts[seq_len(i)], collapse = "/"), character(1))
 })))
 top_dirs <- all_dirs[!grepl("/", all_dirs)]
-
-yaml_quote <- function(x) encodeString(x, quote = '"')
 
 render_sidebar_dir <- function(d, indent) {
   pad <- strrep(" ", indent)
@@ -110,14 +114,24 @@ cat(
       '  html:\n',
       '    theme: cosmo\n',
       '    css:\n',
-      '      - checklist.css\n',
+      '      - website/css/checklist.css\n',
+      '      - website/css/paired-workflow.css\n',
       '    include-in-header:\n',
-      '      - checklist-sort-head.html\n'
+      '      - website/js/checklist-sort-head.html\n'
     ),
     if (!is.na(repo_base_url) && nzchar(repo_base_url)) repo_base_url else ""
   ),
   file = "_quarto.yml",
   append = TRUE
+)
+
+rscript_path <- normalizePath(
+  file.path(R.home("bin"), "Rscript.exe"),
+  winslash = "/",
+  mustWork = TRUE
+)
+Sys.setenv(
+  PATH = paste(dirname(rscript_path), Sys.getenv("PATH"), sep = .Platform$path.sep)
 )
 
 quarto_status <- system2("quarto", "render")

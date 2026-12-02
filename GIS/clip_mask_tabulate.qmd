@@ -5,15 +5,697 @@ date: "2026-11-17"
 date-modified: last-modified
 author:
   - name: Ryan McMinds
+format:
+  html:
+    toc: true
+    css: ../website/css/gis-output.css
+engine: knitr
+execute:
+  enabled: true
+  output: false
+  warning: false
 ---
+
+How much forest, scrub/shrub, or impervious surface falls within a riparian mask?
+This worked example clips the mask to each watershed, dissolves overlaps, and
+summarizes land cover in acres and as a percentage of valid raster area.
 
 # The datasets
 
-1. A categorical raster
-2. Reporting unit polygons
-3. Polygon masks
+| Data | Direct download | Values used |
+|---|---|---|
+| Canopy | [GeoTIFF](https://ocmgeodatastor1.blob.core.windows.net/ccap/bulk_download/C-CAP_High-Resolution_Data/Initial_C-CAP_High-Resolution_Land_Cover_Layers/Canopy/CONUS/wa_2021_ccap_v2_hires_canopy.tif) · [auxiliary legend](https://ocmgeodatastor1.blob.core.windows.net/ccap/bulk_download/C-CAP_High-Resolution_Data/Initial_C-CAP_High-Resolution_Land_Cover_Layers/Canopy/CONUS/wa_2021_ccap_v2_hires_canopy.tif.aux.xml) | 1 = Mixed Forest; 2 = Scrub/Shrub |
+| Impervious | [GeoTIFF](https://ocmgeodatastor1.blob.core.windows.net/ccap/bulk_download/C-CAP_High-Resolution_Data/Initial_C-CAP_High-Resolution_Land_Cover_Layers/Impervious/CONUS/wa_2021_ccap_v2_hires_impervious.tif) · [auxiliary legend](https://ocmgeodatastor1.blob.core.windows.net/ccap/bulk_download/C-CAP_High-Resolution_Data/Initial_C-CAP_High-Resolution_Land_Cover_Layers/Impervious/CONUS/wa_2021_ccap_v2_hires_impervious.tif.aux.xml) | 1 = Impervious Surface |
 
-# R workflow
+The auxiliary legends verify the target values. Both TIFFs contain 0-valued
+cells and do not declare a NoData value. In these products, 0 is the valid
+non-target/background category; the denominator is all cells assigned a value
+within each zone.
+
+The reporting units are eight HUC12s around Fidalgo, Whidbey, and Camano Islands.
+The R setup gets public Watershed Boundary Dataset polygons with
+[`hydrogeofetch::get_huc()`](https://cran.r-project.org/package=hydrogeofetch).
+
+The mask is layer 0 of [WDFW's public Riparian Management Zones (RMZ) service](https://geodataservices.wdfw.wa.gov/arcgis/rest/services/PHSOnTheWeb/RDE_RMZ/MapServer/0).
+The query is spatially filtered to the demo HUCs' bounding box. The exact
+watershed clip happens in both workflows below.
+
+## Stage 1: Initialize the environments
+
+ArcGIS Pro's Python environment supplies ArcPy and GDAL/OGR. GDAL counts cells
+in raster windows rather than loading the statewide rasters into memory; ArcPy
+writes the file geodatabase and styles the ArcGIS Pro map.
+
+Set `RETICULATE_PYTHON` before reticulate initializes Python. The R and Python
+environment setup is shown side by side; both analysis workflows below assume
+that the shared inputs already exist.
+
+::::: {.paired-workflow}
+:::: {.columns}
+::: {.column}
+**Python / ArcGIS Pro**
+
+```{r}
+if (.Platform$OS.type == "windows") {
+  path_entries <- strsplit(
+    Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE
+  )[[1]]
+  unique_paths <- path_entries[!duplicated(tolower(path_entries))]
+  Sys.setenv(PATH = paste(unique_paths, collapse = .Platform$path.sep))
+}
+
+program_files <- Sys.getenv("ProgramFiles", "C:/Program Files")
+arcgis_python <- file.path(
+  program_files, "ArcGIS", "Pro", "bin", "Python", "envs",
+  "arcgispro-py3", "python.exe"
+)
+Sys.setenv(RETICULATE_PYTHON = normalizePath(arcgis_python, winslash = "/"))
+```
+
+```{python}
+import copy
+import csv
+import json
+import math
+import os
+
+import arcpy
+from osgeo import gdal, ogr, osr
+
+gdal.UseExceptions()
+ogr.UseExceptions()
+```
+:::
+
+::: {.column}
+**R / `box` imports**
+
+```{r}
+box::use(
+  leaflet[leaflet, addProviderTiles, addPolygons, addLegend, colorNumeric],
+  sf[st_read, st_transform, st_make_valid, st_intersection, st_union,
+     st_crs, st_write, st_simplify, st_drop_geometry,
+     st_collection_extract, st_geometry, st_sf],
+  terra[rast, extract, vect, crop, levels, res, crs, linearUnits],
+  units[set_units, drop_units]
+)
+```
+:::
+::::
+:::::
+
+## Stage 2: Prepare the shared inputs
+
+This R-only preparation stage downloads HUC12 and RMZ vectors plus the two
+statewide rasters when they are missing. Run it independently if needed; the
+paired workflow stages below assume the files are present.
+
+```{r}
+#| label: prepare-shared-inputs
+#| code-fold: true
+#| code-summary: "View shared inputs preparation code"
+
+local({
+box::use(
+  arcgislayers[arc_open, arc_select, get_layer],
+  hydrogeofetch[get_huc],
+  sf[st_read, st_transform, st_write, st_bbox, st_crs]
+)
+
+download_dir <- file.path("data", "downloads")
+raster_dir <- file.path(download_dir, "ccap")
+out_dir <- "output"
+for (dir in c(download_dir, raster_dir, out_dir)) {
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+}
+
+demo_huc_ids <- c(
+  "171100190101", "171100190102", "171100190103", "171100190104",
+  "171100190105", "171100190106", "171100190107", "171100190201"
+)
+huc_path <- file.path(download_dir, "huc12_demo.gpkg")
+rmz_path <- file.path(download_dir, "rmz_demo.gpkg")
+workspace_crs <- 2927L  # NAD83(HARN) / Washington South (US ft)
+
+huc12 <- if (file.exists(huc_path)) st_read(huc_path, layer = "huc12", quiet = TRUE) else {
+  huc12 <- get_huc(id = demo_huc_ids)
+  huc12 <- huc12[huc12$huc12 %in% demo_huc_ids, ]
+  huc12 <- huc12[, c("huc12", "name", attr(huc12, "sf_column"))]
+  names(huc12)[1:2] <- c("HUC12", "Name")
+  huc12$HUC12 <- as.character(huc12$HUC12)
+  huc12 <- st_transform(huc12, workspace_crs)
+  st_write(huc12, huc_path, layer = "huc12", quiet = TRUE)
+  huc12
+}
+
+rmz_service <- paste0(
+  "https://geodataservices.wdfw.wa.gov/arcgis/rest/services/",
+  "PHSOnTheWeb/RDE_RMZ/MapServer"
+)
+huc12 <- st_transform(huc12, workspace_crs)
+rmz <- if (file.exists(rmz_path)) st_read(rmz_path, layer = "rmz", quiet = TRUE) else {
+  rmz_layer <- get_layer(arc_open(rmz_service), id = 0L)
+  rmz <- arc_select(
+    rmz_layer, fields = "OBJECTID", filter_geom = st_bbox(huc12),
+    predicate = "intersects", crs = st_crs(huc12), page_size = 100L
+  )
+  st_write(rmz, rmz_path, layer = "rmz", quiet = TRUE)
+  rmz
+}
+
+noaa_base <- paste0(
+  "https://ocmgeodatastor1.blob.core.windows.net/ccap/bulk_download/",
+  "C-CAP_High-Resolution_Data/Initial_C-CAP_High-Resolution_Land_Cover_Layers/"
+)
+raster_types <- c(canopy = "Canopy", impervious = "Impervious")
+raster_files <- paste0("wa_2021_ccap_v2_hires_", names(raster_types), ".tif")
+raster_urls <- paste0(noaa_base, raster_types, "/CONUS/", raster_files)
+raster_paths <- setNames(file.path(raster_dir, raster_files), names(raster_types))
+
+ensure_download <- function(url, path) {
+  if (file.exists(path) && isTRUE(file.size(path) > 0)) return(invisible(path))
+  partial <- paste0(path, ".part")
+  on.exit(unlink(partial), add = TRUE)
+  old_options <- options(timeout = max(3600, getOption("timeout")))
+  on.exit(options(old_options), add = TRUE)
+  status <- download.file(url, partial, mode = "wb", quiet = TRUE)
+  if (status != 0L || !isTRUE(file.size(partial) > 0)) {
+    stop("Download failed: ", url)
+  }
+  if (!file.rename(partial, path)) stop("Could not finish writing ", path)
+  invisible(path)
+}
+
+for (i in seq_along(raster_paths)) {
+  ensure_download(raster_urls[[i]], raster_paths[[i]])
+  ensure_download(
+    paste0(raster_urls[[i]], ".aux.xml"),
+    paste0(raster_paths[[i]], ".aux.xml")
+  )
+}
+})
+```
+
+## Stage 3: Open the prepared inputs
+
+::::: {.paired-workflow}
+:::: {.columns}
+::: {.column}
+**Python / ArcGIS Pro**
+
+```{python}
+download_dir = os.path.abspath("data/downloads")
+raster_dir = os.path.join(download_dir, "ccap")
+out_dir = os.path.abspath("output")
+huc_path = os.path.join(download_dir, "huc12_demo.gpkg")
+rmz_path = os.path.join(download_dir, "rmz_demo.gpkg")
+rasters = {
+    name: os.path.join(raster_dir, f"wa_2021_ccap_v2_hires_{name}.tif")
+    for name in ("canopy", "impervious")
+}
+huc_field = "HUC12"
+gdb = os.path.join(out_dir, "riparian_quarto.gdb")
+os.makedirs(out_dir, exist_ok=True)
+if not arcpy.Exists(gdb):
+    _ = arcpy.management.CreateFileGDB(out_dir, "riparian_quarto.gdb")
+arcpy.env.workspace = gdb
+arcpy.env.overwriteOutput = True
+
+class_codes = {
+    "canopy": {"forest": {1}, "scrub_shrub": {2}},
+    "impervious": {"impervious": {1}},
+}
+```
+:::
+
+::: {.column}
+**R / `sf` + `terra`**
+
+```{r}
+download_dir <- file.path("data", "downloads")
+out_dir <- "output"
+huc_path <- file.path(download_dir, "huc12_demo.gpkg")
+rmz_path <- file.path(download_dir, "rmz_demo.gpkg")
+raster_dir <- file.path(download_dir, "ccap")
+raster_paths <- setNames(
+  file.path(raster_dir, c(
+    "wa_2021_ccap_v2_hires_canopy.tif",
+    "wa_2021_ccap_v2_hires_impervious.tif"
+  )),
+  c("canopy", "impervious")
+)
+huc12 <- st_read(huc_path, layer = "huc12", quiet = TRUE)
+rmz <- st_read(rmz_path, layer = "rmz", quiet = TRUE)
+rasters <- lapply(raster_paths, rast)
+```
+:::
+::::
+:::::
+
+## Stage 4: Clip and dissolve RMZ polygons by HUC12
+
+Intersect geometries with watersheds to assign IDs, then union the mask
+pieces in each HUC12. HUC12s without polygonal RMZ overlap are kept in the
+reporting layer with blank summary values.
+
+::::: {.paired-workflow}
+:::: {.columns}
+::: {.column}
+**Python / ArcGIS Pro**
+
+```{python}
+def polygon_parts(geometry):
+    """Keep area geometry only (a watershed edge touch is not a zone)."""
+    kind = ogr.GT_Flatten(geometry.GetGeometryType())
+    if kind == ogr.wkbPolygon and not geometry.IsEmpty():
+        yield geometry
+    elif kind in (ogr.wkbMultiPolygon, ogr.wkbGeometryCollection):
+        for part in geometry:
+            yield from polygon_parts(part)
+
+def prepare_geometries():
+    huc_demo = os.path.join(gdb, "huc12_demo")
+    _ = arcpy.management.CopyFeatures(os.path.join(huc_path, "huc12"), huc_demo)
+
+    huc_ds = gdal.OpenEx(huc_path, gdal.OF_VECTOR)
+    rmz_ds = gdal.OpenEx(rmz_path, gdal.OF_VECTOR)
+    huc_layer = huc_ds.GetLayerByName("huc12")
+    rmz_layer = rmz_ds.GetLayerByName("rmz")
+    huc_srs = huc_layer.GetSpatialRef()
+
+    zones_by_huc = {}
+    for feature in huc_layer:
+        huc = feature.GetField(huc_field)
+        boundary = feature.GetGeometryRef().MakeValid(
+            ["METHOD=STRUCTURE", "KEEP_COLLAPSED=NO"]
+        )
+        xmin, xmax, ymin, ymax = boundary.GetEnvelope()
+        rmz_layer.SetSpatialFilterRect(xmin, ymin, xmax, ymax)
+        parts = ogr.Geometry(ogr.wkbMultiPolygon)
+        for zone_feature in rmz_layer:
+            geometry = zone_feature.GetGeometryRef()
+            if geometry is None or geometry.IsEmpty():
+                continue
+            geometry = geometry.MakeValid(["METHOD=STRUCTURE", "KEEP_COLLAPSED=NO"])
+            clipped = geometry.Intersection(boundary)
+            for part in polygon_parts(clipped):
+                parts.AddGeometry(part)
+        if not parts.IsEmpty():
+            zones_by_huc[huc] = ogr.ForceToMultiPolygon(parts.UnionCascaded())
+    zones_path = os.path.join(out_dir, "riparian_zones.gpkg")
+    driver = ogr.GetDriverByName("GPKG")
+    if os.path.exists(zones_path):
+        driver.DeleteDataSource(zones_path)
+    zone_ds = driver.CreateDataSource(zones_path)
+    zone_layer = zone_ds.CreateLayer("zones", huc_srs, ogr.wkbMultiPolygon)
+    field = ogr.FieldDefn(huc_field, ogr.OFTString)
+    field.SetWidth(12)
+    zone_layer.CreateField(field)
+    for huc, geometry in zones_by_huc.items():
+        feature = ogr.Feature(zone_layer.GetLayerDefn())
+        feature.SetField(huc_field, huc)
+        feature.SetGeometry(geometry)
+        zone_layer.CreateFeature(feature)
+    zone_ds = None
+    return huc_demo, zones_path
+
+huc_demo, zones_path = prepare_geometries()
+```
+:::
+
+::: {.column}
+**R / `sf` + `terra`**
+
+```{r}
+boundaries <- st_make_valid(huc12["HUC12"], geos_keep_collapsed = FALSE)
+mask <- st_make_valid(st_geometry(rmz), geos_keep_collapsed = FALSE)
+clipped <- st_intersection(boundaries, mask)
+clipped <- st_collection_extract(clipped, "POLYGON", warn = FALSE)
+groups <- split(st_geometry(clipped), clipped$HUC12)
+zones <- st_sf(
+  HUC12 = names(groups),
+  geometry = do.call(c, lapply(groups, st_union))
+)
+```
+:::
+::::
+:::::
+
+## Stage 5: Summarize raster classes and calculate area
+
+Both implementations summarize the same named rasters with a helper, then merge
+the per-raster HUC12 summaries. Python rasterizes zones into windowed GDAL masks;
+`terra::extract()` returns a frequency table in memory. Both use cell-center
+inclusion (not area-weighted coverage) and calculate separate denominators for
+canopy and impervious. Python writes an ArcGIS Pro project, styled layer,
+geodatabase feature class, and CSV;
+R writes its own CSV and GeoPackage.
+
+::::: {.paired-workflow}
+:::: {.columns}
+::: {.column}
+**Python / ArcGIS Pro**
+
+```{python}
+def window_for_geometry(geometry, geotransform, width, height):
+    min_x, max_x, min_y, max_y = geometry.GetEnvelope()
+    origin_x, pixel_width, _, origin_y, _, pixel_height = geotransform
+    x0 = max(0, math.floor((min_x - origin_x) / pixel_width))
+    x1 = min(width, math.ceil((max_x - origin_x) / pixel_width))
+    y0 = max(0, math.floor((origin_y - max_y) / -pixel_height))
+    y1 = min(height, math.ceil((origin_y - min_y) / -pixel_height))
+    return x0, x1, y0, y1
+
+def summarize_zone(dataset, geometry, source_srs, target_srs, codes):
+    transform = dataset.GetGeoTransform()
+    band = dataset.GetRasterBand(1)
+    nodata = band.GetNoDataValue()
+    projected = geometry.Clone()
+    projected.Transform(osr.CoordinateTransformation(source_srs, target_srs))
+    x0, x1, y0, y1 = window_for_geometry(
+        projected, transform, dataset.RasterXSize, dataset.RasterYSize
+    )
+    counts = {"valid": 0, **{code: 0 for code in codes}}
+    if x1 <= x0 or y1 <= y0:
+        return counts
+
+    vector_ds = ogr.GetDriverByName("MEM").CreateDataSource("")
+    vector_layer = vector_ds.CreateLayer("zone", target_srs, ogr.wkbUnknown)
+    feature = ogr.Feature(vector_layer.GetLayerDefn())
+    feature.SetGeometry(projected)
+    vector_layer.CreateFeature(feature)
+
+    for row in range(y0, y1, 512):
+        rows = min(512, y1 - row)
+        mask = gdal.GetDriverByName("MEM").Create(
+            "", x1 - x0, rows, 1, gdal.GDT_Byte
+        )
+        mask_transform = (
+            transform[0] + x0 * transform[1], transform[1], transform[2],
+            transform[3] + row * transform[5], transform[4], transform[5],
+        )
+        mask.SetGeoTransform(mask_transform)
+        mask.SetProjection(dataset.GetProjection())
+        gdal.RasterizeLayer(mask, [1], vector_layer, burn_values=[1])
+        inside = mask.GetRasterBand(1).ReadAsArray().astype(bool)
+        values = band.ReadAsArray(x0, row, x1 - x0, rows)[inside]
+        if nodata is not None:
+            values = values[values != nodata]
+        counts["valid"] += values.size
+        for code in codes:
+            counts[code] += int((values == code).sum())
+    vector_ds = None
+    return counts
+
+def summarize_rasters(zones_file):
+    zone_ds = gdal.OpenEx(zones_file, gdal.OF_VECTOR)
+    zone_layer = zone_ds.GetLayerByName("zones")
+    source_srs = zone_layer.GetSpatialRef().Clone()
+    source_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    geometries = {
+        feature.GetField(huc_field): feature.GetGeometryRef().Clone()
+        for feature in zone_layer
+    }
+    results = {huc: {} for huc in geometries}
+
+    for name, path in rasters.items():
+        dataset = gdal.Open(path, gdal.GA_ReadOnly)
+        gt = dataset.GetGeoTransform()
+        raster_srs = dataset.GetSpatialRef()
+        raster_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        corners = arcpy.Array([
+            arcpy.Point(gt[0], gt[3]),
+            arcpy.Point(gt[0] + gt[1], gt[3] + gt[4]),
+            arcpy.Point(gt[0] + gt[1] + gt[2], gt[3] + gt[4] + gt[5]),
+            arcpy.Point(gt[0] + gt[2], gt[3] + gt[5]),
+            arcpy.Point(gt[0], gt[3]),
+        ])
+        cell = arcpy.Polygon(corners, arcpy.Describe(path).spatialReference)
+        acres_per_cell = cell.getArea("PLANAR", "AcresInt")
+        codes = set().union(*class_codes[name].values())
+        for huc, geometry in geometries.items():
+            counts = summarize_zone(dataset, geometry, source_srs, raster_srs, codes)
+            valid_acres = counts["valid"] * acres_per_cell
+            results[huc][f"{name}_valid_acres"] = valid_acres
+            for metric, target_codes in class_codes[name].items():
+                acres = sum(counts[code] for code in target_codes) * acres_per_cell
+                results[huc][f"{metric}_acres"] = acres
+                results[huc][f"{metric}_pct"] = (
+                    100 * acres / valid_acres if valid_acres else None
+                )
+        dataset = None
+    zone_ds = None
+    return results
+
+summary = summarize_rasters(zones_path)
+```
+:::
+
+::: {.column}
+**R / `sf` + `terra`**
+
+```{r}
+class_codes <- list(
+  canopy = list(forest = 1L, scrub_shrub = 2L),
+  impervious = list(impervious = 1L)
+)
+summarize_raster <- function(name) {
+  raster <- rasters[[name]]
+  codes <- class_codes[[name]]
+  levels(raster) <- NULL
+  cell_area <- prod(res(raster)) * linearUnits(raster)^2
+  raster_zones <- st_transform(zones, crs(raster))
+  ids <- seq_len(nrow(raster_zones))
+  output <- data.frame(HUC12 = raster_zones$HUC12, stringsAsFactors = FALSE)
+
+  zone_counts <- lapply(ids, function(id) {
+    zone <- vect(raster_zones[id, ])
+    window_raster <- crop(raster, zone, snap = "out")
+    extract(window_raster, zone, fun = "table", touches = FALSE, small = FALSE)
+  })
+  count_for <- function(id, values = NULL) {
+    counts <- zone_counts[[id]]
+    if (is.null(counts)) return(0)
+    value_column <- setdiff(names(counts), c("ID", "count"))
+    keep <- !is.na(counts[[value_column]])
+    if (!is.null(values)) keep <- keep & counts[[value_column]] %in% values
+    sum(counts$count[keep], na.rm = TRUE) * cell_area
+  }
+
+  valid_area_m2 <- vapply(ids, count_for, numeric(1))
+  valid_acres <- drop_units(set_units(valid_area_m2, "m^2") |> set_units("acre"))
+  output[[paste0(name, "_valid_acres")]] <- valid_acres
+
+  for (metric in names(codes)) {
+    area_m2 <- vapply(ids, count_for, numeric(1), values = codes[[metric]])
+    acres <- drop_units(set_units(area_m2, "m^2") |> set_units("acre"))
+    output[[paste0(metric, "_acres")]] <- acres
+    output[[paste0(metric, "_pct")]] <- ifelse(
+      valid_acres > 0, 100 * acres / valid_acres, NA_real_
+    )
+  }
+  output
+}
+
+canopy_result <- summarize_raster("canopy")
+impervious_result <- summarize_raster("impervious")
+summary_result <- merge(canopy_result, impervious_result, by = "HUC12")
+result <- merge(huc12, summary_result, by = "HUC12", all.x = TRUE, sort = FALSE)
+```
+:::
+::::
+:::::
+
+## Stage 6: Save HUC12 results
+
+Join the calculated summary to a copy of the HUC12 features; do not overwrite
+the downloaded RMZ or HUC12 inputs.
+
+::::: {.paired-workflow}
+:::: {.columns}
+::: {.column}
+**Python / ArcGIS Pro**
+
+```{python}
+csv_out = os.path.join(out_dir, "cover_by_huc12_arcgis.csv")
+result_fc = os.path.join(gdb, "huc12_riparian_cover")
+if arcpy.Exists(result_fc):
+    _ = arcpy.management.Delete(result_fc)
+_ = arcpy.management.CopyFeatures(huc_demo, result_fc)
+
+metric_fields = [
+    "canopy_valid_acres", "forest_acres", "forest_pct",
+    "scrub_shrub_acres", "scrub_shrub_pct", "impervious_valid_acres",
+    "impervious_acres", "impervious_pct",
+]
+for field in metric_fields:
+    _ = arcpy.management.AddField(result_fc, field, "DOUBLE")
+
+rows = []
+with arcpy.da.UpdateCursor(
+    result_fc, [huc_field, "Name", *metric_fields]
+) as cursor:
+    for row in cursor:
+        metrics = summary.get(row[0], {})
+        row[2:] = [metrics.get(field) for field in metric_fields]
+        cursor.updateRow(row)
+        rows.append({huc_field: row[0], "Name": row[1], **metrics})
+
+with open(csv_out, "w", newline="", encoding="utf-8") as output:
+    writer = csv.DictWriter(output, fieldnames=[huc_field, "Name", *metric_fields])
+    writer.writeheader()
+    writer.writerows(rows)
+```
+:::
+
+::: {.column}
+**R / `sf` + `terra`**
+
+```{r}
+write.csv(
+  st_drop_geometry(result),
+  file.path(out_dir, "cover_by_huc12.csv"),
+  row.names = FALSE
+)
+st_write(
+  result, file.path(out_dir, "huc12_riparian_cover.gpkg"),
+  layer = "huc12_riparian_cover", delete_layer = TRUE, quiet = TRUE
+)
+```
+:::
+::::
+:::::
+
+## Interactive map
+
+The maps display HUC12 boundaries colored by forest percentage. The clipped RMZ
+polygons are the analysis zones; the full HUC12 boundaries show the reporting
+geography. The Python chunk styles `forest_pct` and saves an ArcGIS Pro project;
+R embeds a Leaflet map in the local render. See [Local outputs](#sec-local-outputs)
+for the paths.
+
+::::: {.paired-workflow}
+:::: {.columns}
+::: {.column}
+**ArcGIS Pro**
+
+```{python}
+layer = arcpy.management.MakeFeatureLayer(
+    result_fc, "riparian_cover_layer"
+).getOutput(0)
+layer_file = os.path.join(out_dir, "huc12_riparian_cover.lyrx")
+_ = arcpy.management.SaveToLayerFile(layer, layer_file, "ABSOLUTE")
+with open(layer_file, encoding="utf-8") as source:
+    layer_document = json.load(source)
+
+base_symbol = layer_document["layerDefinitions"][0]["renderer"]["symbol"]
+colors = [
+    [255, 255, 229, 100], [247, 252, 185, 100], [217, 240, 163, 100],
+    [173, 221, 142, 100], [120, 198, 121, 100], [49, 163, 84, 100],
+]
+breaks = []
+for upper_bound, color in zip([20, 40, 60, 75, 90, 100], colors):
+    symbol = copy.deepcopy(base_symbol)
+    symbol["symbol"]["symbolLayers"][-1]["color"] = {
+        "type": "CIMRGBColor",
+        "colorSpace": {
+            "type": "CIMICCColorSpace",
+            "url": "sRGB IEC61966-2.1",
+        },
+        "values": color,
+    }
+    label = f"{upper_bound:g}% or less"
+    breaks.append({
+        "type": "CIMClassBreak",
+        "upperBound": upper_bound,
+        "label": label,
+        "description": label,
+        "symbol": symbol,
+    })
+layer_document["layerDefinitions"][0]["renderer"] = {
+    "type": "CIMClassBreaksRenderer",
+    "field": "forest_pct",
+    "classificationMethod": "Manual",
+    "minimumBreak": 0,
+    "breaks": breaks,
+    "showInAscendingOrder": True,
+    "showClassGaps": False,
+    "useDefaultSymbol": False,
+    "classBreakType": "GraduatedColor",
+    "heading": "Forest (%)",
+}
+with open(layer_file, "w", encoding="utf-8") as target:
+    json.dump(layer_document, target, indent=2)
+
+aprx_path = os.path.join(out_dir, "riparian_cover_map_from_qmd.aprx")
+if os.path.exists(aprx_path):
+    aprx = arcpy.mp.ArcGISProject(aprx_path)
+    maps = aprx.listMaps()
+    map_view = maps[0] if maps else aprx.createMap("Riparian Cover by HUC12", "MAP")
+    for existing_layer in map_view.listLayers():
+        map_view.removeLayer(existing_layer)
+else:
+    aprx = arcpy.mp.CreateArcGISProject(
+        out_dir, "riparian_cover_map_from_qmd", False, out_dir, gdb
+    )
+    map_view = aprx.createMap("Riparian Cover by HUC12", "MAP")
+map_view.name = "Riparian Cover by HUC12"
+map_view.addBasemap("Imagery")
+_ = map_view.addDataFromPath(layer_file)
+_ = aprx.save()
+del aprx
+```
+:::
+
+::: {.column}
+**R / Leaflet**
+
+```{r}
+#| fig-cap: "Forest area as a percentage of valid canopy raster area by HUC12."
+map_data <- st_transform(
+  st_simplify(result, dTolerance = 25, preserveTopology = TRUE),
+  4326
+)
+forest_palette <- colorNumeric(
+  palette = "YlGn", domain = map_data$forest_pct, na.color = "#d9d9d9"
+)
+
+leaflet(map_data) |>
+  addProviderTiles('Esri.WorldImagery') |>
+  addPolygons(
+    fillColor = ~forest_palette(forest_pct),
+    fillOpacity = 0.75,
+    color = "#555555",
+    weight = 0.5,
+    label = ~ifelse(
+      is.na(forest_pct), paste0(Name, " — no forest percentage"),
+      paste0(Name, " — ", round(forest_pct, 1), "% forest")
+    )
+  ) |>
+  addLegend(
+    pal = forest_palette,
+    values = ~forest_pct,
+    title = "Forest (%)",
+    position = "bottomright"
+  )
+```
+:::
+::::
+:::::
 
 
-# Python + ArcPro workflow
+
+## Local outputs {#sec-local-outputs}
+
+| Workflow | Paths relative to `GIS/` |
+|---|---|
+| R summary | `output/cover_by_huc12.csv`, `output/huc12_riparian_cover.gpkg` |
+| ArcGIS Pro summary | `output/cover_by_huc12_arcgis.csv`, `output/riparian_quarto.gdb` (feature class `huc12_riparian_cover`), `output/riparian_zones.gpkg` (intermediate clipped mask) |
+| ArcGIS Pro map | `output/riparian_cover_map_from_qmd.aprx`, `output/huc12_riparian_cover.lyrx` |
+
+# Other resources
+
+- {stars} and {sftime} are other R packages for array-like and time-indexed spatial data; {raster} and {sp} are legacy packages to be aware of.
+- [QGIS](https://qgis.org/) for desktop GIS.
+- [{geos} with data.table](https://grantmcdermott.com/posts/fast-geospatial-datatable-geos/) and [{geoarrow} for R](https://geoarrow.org/geoarrow-r/) for alternative spatial data workflows.
+- [Riverscapes Data Exchange](https://data.riverscapes.net/) and [The National Map](https://www.usgs.gov/programs/national-geospatial-program/national-map) for other spatial datasets.

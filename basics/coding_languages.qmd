@@ -12,12 +12,12 @@ High-level coding languages are meant to be easier to read, e.g. closer to natur
 
 ## R
 
-Created for statistics; has a huge user base in many scientific fiels, including biology and ecology.
+Created for statistics; has a huge user base in many scientific fields, including biology and ecology.
 Very flexible; many high-level features that make it easy for non-coders to get things working (including mathematical statements that look like standard math equations and 'smart' features to make code look more like natural language, such as 'non-standard evaluation'). Some of these features are exactly what 'real coders' consider flaws: there are 10,000 ways to do anything, and patterns like nonstandard evaluation make code a bit more context-dependent (eg what the code will do is more ambiguous unless you are very familiar with a particular develoment environment, like 'base R' vs 'tidyverse' vs 'data.table'). Lots of GIS packages and abilities, but interacting with ESRI is not the smoothest.
 
 ## Python
 
-The 'real coders\'' high-level language. Slightly newer than R, developed with similar goals but by hardcore software engineers. Stricter community standards about there being only one right way to do something; meaning code is more standardized. Widely used in general software development, and also heavily favored by machine learning (decades before LLMs and modern 'AI') communities and some other scientific disciplines. Very useful for GIS when interacting with ESRI tools.
+The 'real coders\'' high-level language. Developed with similar goals to R but by hardcore software engineers. Stricter community standards about there being only one right way to do something; meaning code is more standardized. Widely used in general software development, and also heavily favored by machine learning (decades before LLMs and modern 'AI') communities and some other scientific disciplines. Very useful for GIS when interacting with ESRI tools.
 
 ## Matlab
 

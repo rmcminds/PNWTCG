@@ -1,0 +1,64 @@
+---
+title: "Assign HUC12s to GPS locations"
+categories: [R, GIS, hydrology]
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
+format:
+  html:
+    toc: true
+execute:
+  enabled: false
+---
+
+## Load data and convert locations to sf object
+
+```{r}
+#| label: load-locations
+
+box::use(
+  sf[st_as_sf, st_intersects, st_union],
+  hydrogeofetch[get_huc]
+)
+
+locations <- read.delim(
+  "huc_from_gps_extdata.tsv",
+  stringsAsFactors = FALSE,
+  na.strings = "NA"
+)
+locations_sf <- st_as_sf(locations, coords = c("Long", "Lat"), crs = 4326)
+```
+
+## Subset Western Washington HUCs for speed improvement later
+
+Rows in huc12 are HUC polygons
+
+```{r}
+#| label: fetch-watersheds
+
+huc6s <- c(Coast = "171001", `Puget Sound` = "171100")
+huc6 <- get_huc(id = huc6s)
+huc12 <- get_huc(AOI = st_union(huc6), type = "huc12")
+```
+
+# Find indices for the rows in huc12 that contain the points in locations_sf
+
+Then use the first matching polygon to extract its HUC12 ID and name for each
+point.
+
+```{r}
+#| label: match-points-to-huc12
+
+matches <- st_intersects(locations_sf, huc12)
+huc12_ids <- vapply(matches, function(index) {
+  if (length(index)) as.character(huc12$huc12[index[[1]]]) else NA_character_
+}, character(1))
+huc12_names <- vapply(matches, function(index) {
+  if (length(index)) as.character(huc12$name[index[[1]]]) else NA_character_
+}, character(1))
+
+locations$HUC12 <- huc12_ids
+locations$HUC12_names <- huc12_names
+locations_sf$HUC12 <- huc12_ids
+locations_sf$HUC12_names <- huc12_names
+```

@@ -1,0 +1,25 @@
+.paired-workflow .columns {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.paired-workflow .column {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.paired-workflow pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .paired-workflow .columns {
+    flex-direction: column;
+  }
+
+  .paired-workflow .column {
+    width: 100%;
+  }
+}

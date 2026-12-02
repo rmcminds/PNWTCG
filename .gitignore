@@ -52,8 +52,14 @@ rsconnect/
 # Scratch folder to place items you don't want to sync
 scratch/
 
+_freeze/
+
 /.quarto/
 **/*.quarto_ipynb
 _quarto.yml
 
 /.luarc.json
+
+# Local GIS inputs and generated products (at any directory depth)
+**/data/
+**/output/

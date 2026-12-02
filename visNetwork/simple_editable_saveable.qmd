@@ -1,0 +1,34 @@
+---
+title: "Editable, saveable network"
+categories: [R, Shiny, visualization, networks]
+date-modified: last-modified
+author:
+  - name: Ryan McMinds
+format:
+  html:
+    embed-resources: false
+    css: ../website/css/shinylive-layout.css
+engine: knitr
+filters:
+  - shinylive
+execute:
+  enabled: true
+  freeze: false
+---
+
+```{shinylive-r}
+#| standalone: true
+#| components: [viewer, editor]
+#| layout: vertical
+#| editorHeight: 800
+#| viewerHeight: 800
+
+# Workaround for Chromium Issue 468227 in Shinylive.
+downloadButton <- function(...) {
+  button <- shiny::downloadButton(...)
+  button$attribs$download <- NULL
+  button
+}
+
+{{< include simple_editable_saveable/app.R >}}
+```

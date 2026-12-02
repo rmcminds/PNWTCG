@@ -1,0 +1,3 @@
+.shinylive-wrapper .ResizableGrid.editor-viewer.layout-vertical {
+  grid-template-areas: "viewer" "editor" !important;
+}
