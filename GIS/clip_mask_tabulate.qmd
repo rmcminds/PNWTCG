@@ -40,55 +40,33 @@ The mask is layer 0 of [WDFW's public Riparian Management Zones (RMZ) service](h
 The query is spatially filtered to the demo HUCs' bounding box. The exact
 watershed clip happens in both workflows below.
 
-## Stage 1: Initialize the environments
+## Stage 1: Workflow overview
 
-ArcGIS Pro's Python environment supplies ArcPy and GDAL/OGR. GDAL counts cells
-in raster windows rather than loading the statewide rasters into memory; ArcPy
-writes the file geodatabase and styles the ArcGIS Pro map.
-
-Set `RETICULATE_PYTHON` before reticulate initializes Python. The R and Python
-environment setup is shown side by side; both analysis workflows below assume
-that the shared inputs already exist.
+Stage 2 prepares shared input files with R. The ArcGIS workflow is built and
+run in ModelBuilder; after it is ready, its exported Python will be added to the
+middle column and used to call the model from Quarto. The R implementation is
+shown alongside it for comparison.
 
 ::::: {.paired-workflow}
 :::: {.columns}
 ::: {.column}
-**Python / ArcGIS Pro**
+**ArcGIS Pro / ModelBuilder**
 
-```{r}
-if (.Platform$OS.type == "windows") {
-  path_entries <- strsplit(
-    Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE
-  )[[1]]
-  unique_paths <- path_entries[!duplicated(tolower(path_entries))]
-  Sys.setenv(PATH = paste(unique_paths, collapse = .Platform$path.sep))
-}
+The model will be authored and run in ArcGIS Pro. See the stage-specific
+instructions below.
+:::
 
-program_files <- Sys.getenv("ProgramFiles", "C:/Program Files")
-arcgis_python <- file.path(
-  program_files, "ArcGIS", "Pro", "bin", "Python", "envs",
-  "arcgispro-py3", "python.exe"
-)
-Sys.setenv(RETICULATE_PYTHON = normalizePath(arcgis_python, winslash = "/"))
-```
+::: {.column}
+**Python / exported model**
 
-```{python}
-import copy
-import csv
-import json
-import math
-import os
-
-import arcpy
-from osgeo import gdal, ogr, osr
-
-gdal.UseExceptions()
-ogr.UseExceptions()
+```python
+# Placeholder: add the Python exported from the ModelBuilder model.
+# Quarto will call the saved model through ArcPy after the model is validated.
 ```
 :::
 
 ::: {.column}
-**R / `box` imports**
+**R / `sf` + `terra`**
 
 ```{r}
 box::use(
@@ -196,40 +174,45 @@ for (i in seq_along(raster_paths)) {
 })
 ```
 
-## Stage 3: Open the prepared inputs
+## Stage 3: Set up the ArcGIS Pro model
 
 ::::: {.paired-workflow}
 :::: {.columns}
 ::: {.column}
-**Python / ArcGIS Pro**
+**ArcGIS Pro / ModelBuilder instructions**
 
-```{python}
-download_dir = os.path.abspath("data/downloads")
-raster_dir = os.path.join(download_dir, "ccap")
-out_dir = os.path.abspath("output")
-huc_path = os.path.join(download_dir, "huc12_demo.gpkg")
-rmz_path = os.path.join(download_dir, "rmz_demo.gpkg")
-rasters = {
-    name: os.path.join(raster_dir, f"wa_2021_ccap_v2_hires_{name}.tif")
-    for name in ("canopy", "impervious")
-}
-huc_field = "HUC12"
-gdb = os.path.join(out_dir, "riparian_quarto.gdb")
-os.makedirs(out_dir, exist_ok=True)
-if not arcpy.Exists(gdb):
-    _ = arcpy.management.CreateFileGDB(out_dir, "riparian_quarto.gdb")
-arcpy.env.workspace = gdb
-arcpy.env.overwriteOutput = True
+Create a new ArcGIS Pro project from the **Map** template so it opens with a
+map. Save the project in `GIS/`. If you already have a project without a map,
+choose **Insert > New Map**. In the Catalog pane, add a folder connection to
+`GIS/` if needed. Create `riparian_modelbuilder.gdb` with **New > File
+Geodatabase**, and `riparian_analysis.atbx` with **New > Toolbox**.
 
-class_codes = {
-    "canopy": {"forest": {1}, "scrub_shrub": {2}},
-    "impervious": {"impervious": {1}},
-}
+In Catalog, add `huc12_demo.gpkg/huc12`, `rmz_demo.gpkg/rmz`, and the two
+`data/downloads/ccap/wa_2021_ccap_v2_hires_*.tif` datasets to the map. In
+Catalog, right-click `riparian_analysis.atbx` and choose **New > Model**. The
+new model initially appears as `Model`; save it, then use its Catalog context
+menu **Properties** to set its name to `clipMaskTabulate`.
+
+Drag the four datasets from the map's Contents pane onto the ModelBuilder
+canvas. Rename the resulting data variables `HUC12_input`, `RMZ_input`,
+`canopy_raster`, and `impervious_raster`. **Do not mark them as parameters yet**;
+we will expose the inputs after the model runs successfully in ArcGIS Pro.
+:::
+
+::: {.column}
+**Python / exported model**
+
+```python
+# Placeholder: add the ModelBuilder export and Quarto invocation after the
+# ArcGIS Pro model is built and validated.
 ```
 :::
 
 ::: {.column}
 **R / `sf` + `terra`**
+
+Read the input files prepared in Stage 2 into R. Later R stages use these
+objects for the geometry overlay and raster summaries.
 
 ```{r}
 download_dir <- file.path("data", "downloads")
@@ -254,72 +237,31 @@ rasters <- lapply(raster_paths, rast)
 
 ## Stage 4: Clip and dissolve RMZ polygons by HUC12
 
-Intersect geometries with watersheds to assign IDs, then union the mask
-pieces in each HUC12. HUC12s without polygonal RMZ overlap are kept in the
-reporting layer with blank summary values.
+Intersect geometries with watersheds to assign HUC12 IDs, then dissolve the
+mask pieces within each HUC12.
 
 ::::: {.paired-workflow}
 :::: {.columns}
 ::: {.column}
-**Python / ArcGIS Pro**
+**ArcGIS Pro / ModelBuilder instructions**
 
-```{python}
-def polygon_parts(geometry):
-    """Keep area geometry only (a watershed edge touch is not a zone)."""
-    kind = ogr.GT_Flatten(geometry.GetGeometryType())
-    if kind == ogr.wkbPolygon and not geometry.IsEmpty():
-        yield geometry
-    elif kind in (ogr.wkbMultiPolygon, ogr.wkbGeometryCollection):
-        for part in geometry:
-            yield from polygon_parts(part)
+Add **Copy Features** twice. Set the inputs to `HUC12_input` and `RMZ_input`;
+save the outputs as `huc12_work` and `rmz_work` in
+`riparian_modelbuilder.gdb`. Add **Repair Geometry** for each copy. It edits
+each copy in place. Add **Pairwise Intersect** with both repaired feature
+classes as inputs, output type **Polygon**, and output `rmz_intersect_huc`.
+Add **Dissolve** using `rmz_intersect_huc`, select `HUC12` as the dissolve
+field, enable **Create multipart features**, and save as `rmz_zones`.
 
-def prepare_geometries():
-    huc_demo = os.path.join(gdb, "huc12_demo")
-    _ = arcpy.management.CopyFeatures(os.path.join(huc_path, "huc12"), huc_demo)
+Run the model. Inspect `rmz_zones` and its attribute table; it should contain a
+`HUC12` field and one row per watershed with RMZ overlap. Save the model.
+:::
 
-    huc_ds = gdal.OpenEx(huc_path, gdal.OF_VECTOR)
-    rmz_ds = gdal.OpenEx(rmz_path, gdal.OF_VECTOR)
-    huc_layer = huc_ds.GetLayerByName("huc12")
-    rmz_layer = rmz_ds.GetLayerByName("rmz")
-    huc_srs = huc_layer.GetSpatialRef()
+::: {.column}
+**Python / exported model**
 
-    zones_by_huc = {}
-    for feature in huc_layer:
-        huc = feature.GetField(huc_field)
-        boundary = feature.GetGeometryRef().MakeValid(
-            ["METHOD=STRUCTURE", "KEEP_COLLAPSED=NO"]
-        )
-        xmin, xmax, ymin, ymax = boundary.GetEnvelope()
-        rmz_layer.SetSpatialFilterRect(xmin, ymin, xmax, ymax)
-        parts = ogr.Geometry(ogr.wkbMultiPolygon)
-        for zone_feature in rmz_layer:
-            geometry = zone_feature.GetGeometryRef()
-            if geometry is None or geometry.IsEmpty():
-                continue
-            geometry = geometry.MakeValid(["METHOD=STRUCTURE", "KEEP_COLLAPSED=NO"])
-            clipped = geometry.Intersection(boundary)
-            for part in polygon_parts(clipped):
-                parts.AddGeometry(part)
-        if not parts.IsEmpty():
-            zones_by_huc[huc] = ogr.ForceToMultiPolygon(parts.UnionCascaded())
-    zones_path = os.path.join(out_dir, "riparian_zones.gpkg")
-    driver = ogr.GetDriverByName("GPKG")
-    if os.path.exists(zones_path):
-        driver.DeleteDataSource(zones_path)
-    zone_ds = driver.CreateDataSource(zones_path)
-    zone_layer = zone_ds.CreateLayer("zones", huc_srs, ogr.wkbMultiPolygon)
-    field = ogr.FieldDefn(huc_field, ogr.OFTString)
-    field.SetWidth(12)
-    zone_layer.CreateField(field)
-    for huc, geometry in zones_by_huc.items():
-        feature = ogr.Feature(zone_layer.GetLayerDefn())
-        feature.SetField(huc_field, huc)
-        feature.SetGeometry(geometry)
-        zone_layer.CreateFeature(feature)
-    zone_ds = None
-    return huc_demo, zones_path
-
-huc_demo, zones_path = prepare_geometries()
+```python
+# Placeholder: add the ModelBuilder export for repair, intersect, and dissolve.
 ```
 :::
 
@@ -343,111 +285,33 @@ zones <- st_sf(
 
 ## Stage 5: Summarize raster classes and calculate area
 
-Both implementations summarize the same named rasters with a helper, then merge
-the per-raster HUC12 summaries. Python rasterizes zones into windowed GDAL masks;
-`terra::extract()` returns a frequency table in memory. Both use cell-center
-inclusion (not area-weighted coverage) and calculate separate denominators for
-canopy and impervious. Python writes an ArcGIS Pro project, styled layer,
-geodatabase feature class, and CSV;
-R writes its own CSV and GeoPackage.
+Both workflows summarize the canopy and impervious rasters by HUC12. They use
+cell-center inclusion and separate valid-cell denominators for each raster.
+Validate the ModelBuilder outputs against the R results before moving on.
 
 ::::: {.paired-workflow}
 :::: {.columns}
 ::: {.column}
-**Python / ArcGIS Pro**
+**ArcGIS Pro / ModelBuilder instructions**
 
-```{python}
-def window_for_geometry(geometry, geotransform, width, height):
-    min_x, max_x, min_y, max_y = geometry.GetEnvelope()
-    origin_x, pixel_width, _, origin_y, _, pixel_height = geotransform
-    x0 = max(0, math.floor((min_x - origin_x) / pixel_width))
-    x1 = min(width, math.ceil((max_x - origin_x) / pixel_width))
-    y0 = max(0, math.floor((origin_y - max_y) / -pixel_height))
-    y1 = min(height, math.ceil((origin_y - min_y) / -pixel_height))
-    return x0, x1, y0, y1
+After Stage 4 runs, add **Tabulate Area** twice. Set Zone Data to `rmz_zones`
+and Zone Field to `HUC12`. For the first tool, use `canopy_raster` as Class
+Data and save the table as `canopy_area`; for the second, use
+`impervious_raster` and save as `impervious_area`. In each tool's Environments,
+set Cell Size to its class raster. Tabulate Area requires the Spatial Analyst
+extension.
 
-def summarize_zone(dataset, geometry, source_srs, target_srs, codes):
-    transform = dataset.GetGeoTransform()
-    band = dataset.GetRasterBand(1)
-    nodata = band.GetNoDataValue()
-    projected = geometry.Clone()
-    projected.Transform(osr.CoordinateTransformation(source_srs, target_srs))
-    x0, x1, y0, y1 = window_for_geometry(
-        projected, transform, dataset.RasterXSize, dataset.RasterYSize
-    )
-    counts = {"valid": 0, **{code: 0 for code in codes}}
-    if x1 <= x0 or y1 <= y0:
-        return counts
+Run the model and inspect both output tables. Raster value 0 is valid
+background, not NoData, so include its area in each raster's valid-area total.
+Confirm the output field names and area units. Compare the class areas and
+denominators with the R results before adding the reporting stage.
+:::
 
-    vector_ds = ogr.GetDriverByName("MEM").CreateDataSource("")
-    vector_layer = vector_ds.CreateLayer("zone", target_srs, ogr.wkbUnknown)
-    feature = ogr.Feature(vector_layer.GetLayerDefn())
-    feature.SetGeometry(projected)
-    vector_layer.CreateFeature(feature)
+::: {.column}
+**Python / exported model**
 
-    for row in range(y0, y1, 512):
-        rows = min(512, y1 - row)
-        mask = gdal.GetDriverByName("MEM").Create(
-            "", x1 - x0, rows, 1, gdal.GDT_Byte
-        )
-        mask_transform = (
-            transform[0] + x0 * transform[1], transform[1], transform[2],
-            transform[3] + row * transform[5], transform[4], transform[5],
-        )
-        mask.SetGeoTransform(mask_transform)
-        mask.SetProjection(dataset.GetProjection())
-        gdal.RasterizeLayer(mask, [1], vector_layer, burn_values=[1])
-        inside = mask.GetRasterBand(1).ReadAsArray().astype(bool)
-        values = band.ReadAsArray(x0, row, x1 - x0, rows)[inside]
-        if nodata is not None:
-            values = values[values != nodata]
-        counts["valid"] += values.size
-        for code in codes:
-            counts[code] += int((values == code).sum())
-    vector_ds = None
-    return counts
-
-def summarize_rasters(zones_file):
-    zone_ds = gdal.OpenEx(zones_file, gdal.OF_VECTOR)
-    zone_layer = zone_ds.GetLayerByName("zones")
-    source_srs = zone_layer.GetSpatialRef().Clone()
-    source_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    geometries = {
-        feature.GetField(huc_field): feature.GetGeometryRef().Clone()
-        for feature in zone_layer
-    }
-    results = {huc: {} for huc in geometries}
-
-    for name, path in rasters.items():
-        dataset = gdal.Open(path, gdal.GA_ReadOnly)
-        gt = dataset.GetGeoTransform()
-        raster_srs = dataset.GetSpatialRef()
-        raster_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-        corners = arcpy.Array([
-            arcpy.Point(gt[0], gt[3]),
-            arcpy.Point(gt[0] + gt[1], gt[3] + gt[4]),
-            arcpy.Point(gt[0] + gt[1] + gt[2], gt[3] + gt[4] + gt[5]),
-            arcpy.Point(gt[0] + gt[2], gt[3] + gt[5]),
-            arcpy.Point(gt[0], gt[3]),
-        ])
-        cell = arcpy.Polygon(corners, arcpy.Describe(path).spatialReference)
-        acres_per_cell = cell.getArea("PLANAR", "AcresInt")
-        codes = set().union(*class_codes[name].values())
-        for huc, geometry in geometries.items():
-            counts = summarize_zone(dataset, geometry, source_srs, raster_srs, codes)
-            valid_acres = counts["valid"] * acres_per_cell
-            results[huc][f"{name}_valid_acres"] = valid_acres
-            for metric, target_codes in class_codes[name].items():
-                acres = sum(counts[code] for code in target_codes) * acres_per_cell
-                results[huc][f"{metric}_acres"] = acres
-                results[huc][f"{metric}_pct"] = (
-                    100 * acres / valid_acres if valid_acres else None
-                )
-        dataset = None
-    zone_ds = None
-    return results
-
-summary = summarize_rasters(zones_path)
+```python
+# Placeholder: add the exported Tabulate Area steps and model invocation.
 ```
 :::
 
@@ -508,43 +372,33 @@ result <- merge(huc12, summary_result, by = "HUC12", all.x = TRUE, sort = FALSE)
 
 ## Stage 6: Save HUC12 results
 
-Join the calculated summary to a copy of the HUC12 features; do not overwrite
-the downloaded RMZ or HUC12 inputs.
+Join the raster summaries to the complete set of reporting watersheds and save
+the tabular and spatial outputs.
 
 ::::: {.paired-workflow}
 :::: {.columns}
 ::: {.column}
-**Python / ArcGIS Pro**
+**ArcGIS Pro / ModelBuilder instructions**
 
-```{python}
-csv_out = os.path.join(out_dir, "cover_by_huc12_arcgis.csv")
-result_fc = os.path.join(gdb, "huc12_riparian_cover")
-if arcpy.Exists(result_fc):
-    _ = arcpy.management.Delete(result_fc)
-_ = arcpy.management.CopyFeatures(huc_demo, result_fc)
+After the Tabulate Area tables have been checked, add **Copy Features** using
+`HUC12_input`; save the copy as `huc12_riparian_cover` in
+`riparian_modelbuilder.gdb`. Add **Join Field** to attach the canopy and
+impervious summary tables to this copied HUC12 layer, joining on `HUC12`. This
+starts from all HUC12s, so watersheds without RMZ zones remain in the output.
 
-metric_fields = [
-    "canopy_valid_acres", "forest_acres", "forest_pct",
-    "scrub_shrub_acres", "scrub_shrub_pct", "impervious_valid_acres",
-    "impervious_acres", "impervious_pct",
-]
-for field in metric_fields:
-    _ = arcpy.management.AddField(result_fc, field, "DOUBLE")
+Add fields for target-class acres and percentages. Use the actual Tabulate Area
+field names observed in Stage 5. The denominator for each percentage is the sum
+of all that raster's class areas, including value 0; convert area to acres if
+the table units require it. Export the final feature class as a CSV. We will
+refine these field-calculator expressions after inspecting the output tables.
+:::
 
-rows = []
-with arcpy.da.UpdateCursor(
-    result_fc, [huc_field, "Name", *metric_fields]
-) as cursor:
-    for row in cursor:
-        metrics = summary.get(row[0], {})
-        row[2:] = [metrics.get(field) for field in metric_fields]
-        cursor.updateRow(row)
-        rows.append({huc_field: row[0], "Name": row[1], **metrics})
+::: {.column}
+**Python / exported model**
 
-with open(csv_out, "w", newline="", encoding="utf-8") as output:
-    writer = csv.DictWriter(output, fieldnames=[huc_field, "Name", *metric_fields])
-    writer.writeheader()
-    writer.writerows(rows)
+```python
+# Placeholder: add exported joins, field calculations, outputs, and the model
+# invocation after the ModelBuilder workflow is built and validated.
 ```
 :::
 
@@ -568,82 +422,26 @@ st_write(
 
 ## Interactive map
 
-The maps display HUC12 boundaries colored by forest percentage. The clipped RMZ
-polygons are the analysis zones; the full HUC12 boundaries show the reporting
-geography. The Python chunk styles `forest_pct` and saves an ArcGIS Pro project;
-R embeds a Leaflet map in the local render. See [Local outputs](#sec-local-outputs)
-for the paths.
+The R workflow embeds a Leaflet map in the local render. In ArcGIS Pro, add the
+final HUC12 reporting feature class to the map, symbolize it with
+**Graduated Colors** using `forest_pct`, and save the project so users can
+inspect the map and ModelBuilder workflow together.
 
 ::::: {.paired-workflow}
 :::: {.columns}
 ::: {.column}
-**ArcGIS Pro**
+**ArcGIS Pro / map instructions**
 
-```{python}
-layer = arcpy.management.MakeFeatureLayer(
-    result_fc, "riparian_cover_layer"
-).getOutput(0)
-layer_file = os.path.join(out_dir, "huc12_riparian_cover.lyrx")
-_ = arcpy.management.SaveToLayerFile(layer, layer_file, "ABSOLUTE")
-with open(layer_file, encoding="utf-8") as source:
-    layer_document = json.load(source)
+Add the final reporting feature class to the current map. Choose **Graduated
+Colors** in Symbology, set the field to `forest_pct`, and choose a sequential
+yellow-green color ramp. Save the ArcGIS Pro project.
+:::
 
-base_symbol = layer_document["layerDefinitions"][0]["renderer"]["symbol"]
-colors = [
-    [255, 255, 229, 100], [247, 252, 185, 100], [217, 240, 163, 100],
-    [173, 221, 142, 100], [120, 198, 121, 100], [49, 163, 84, 100],
-]
-breaks = []
-for upper_bound, color in zip([20, 40, 60, 75, 90, 100], colors):
-    symbol = copy.deepcopy(base_symbol)
-    symbol["symbol"]["symbolLayers"][-1]["color"] = {
-        "type": "CIMRGBColor",
-        "colorSpace": {
-            "type": "CIMICCColorSpace",
-            "url": "sRGB IEC61966-2.1",
-        },
-        "values": color,
-    }
-    label = f"{upper_bound:g}% or less"
-    breaks.append({
-        "type": "CIMClassBreak",
-        "upperBound": upper_bound,
-        "label": label,
-        "description": label,
-        "symbol": symbol,
-    })
-layer_document["layerDefinitions"][0]["renderer"] = {
-    "type": "CIMClassBreaksRenderer",
-    "field": "forest_pct",
-    "classificationMethod": "Manual",
-    "minimumBreak": 0,
-    "breaks": breaks,
-    "showInAscendingOrder": True,
-    "showClassGaps": False,
-    "useDefaultSymbol": False,
-    "classBreakType": "GraduatedColor",
-    "heading": "Forest (%)",
-}
-with open(layer_file, "w", encoding="utf-8") as target:
-    json.dump(layer_document, target, indent=2)
+::: {.column}
+**Python / project automation**
 
-aprx_path = os.path.join(out_dir, "riparian_cover_map_from_qmd.aprx")
-if os.path.exists(aprx_path):
-    aprx = arcpy.mp.ArcGISProject(aprx_path)
-    maps = aprx.listMaps()
-    map_view = maps[0] if maps else aprx.createMap("Riparian Cover by HUC12", "MAP")
-    for existing_layer in map_view.listLayers():
-        map_view.removeLayer(existing_layer)
-else:
-    aprx = arcpy.mp.CreateArcGISProject(
-        out_dir, "riparian_cover_map_from_qmd", False, out_dir, gdb
-    )
-    map_view = aprx.createMap("Riparian Cover by HUC12", "MAP")
-map_view.name = "Riparian Cover by HUC12"
-map_view.addBasemap("Imagery")
-_ = map_view.addDataFromPath(layer_file)
-_ = aprx.save()
-del aprx
+```python
+# Placeholder: add ArcPy project/map automation here if needed.
 ```
 :::
 
@@ -652,6 +450,7 @@ del aprx
 
 ```{r}
 #| fig-cap: "Forest area as a percentage of valid canopy raster area by HUC12."
+#| output: true
 map_data <- st_transform(
   st_simplify(result, dTolerance = 25, preserveTopology = TRUE),
   4326
@@ -661,7 +460,7 @@ forest_palette <- colorNumeric(
 )
 
 leaflet(map_data) |>
-  addProviderTiles('Esri.WorldImagery') |>
+  addProviderTiles("Esri.WorldImagery") |>
   addPolygons(
     fillColor = ~forest_palette(forest_pct),
     fillOpacity = 0.75,
@@ -683,15 +482,13 @@ leaflet(map_data) |>
 ::::
 :::::
 
-
-
 ## Local outputs {#sec-local-outputs}
 
 | Workflow | Paths relative to `GIS/` |
 |---|---|
 | R summary | `output/cover_by_huc12.csv`, `output/huc12_riparian_cover.gpkg` |
-| ArcGIS Pro summary | `output/cover_by_huc12_arcgis.csv`, `output/riparian_quarto.gdb` (feature class `huc12_riparian_cover`), `output/riparian_zones.gpkg` (intermediate clipped mask) |
-| ArcGIS Pro map | `output/riparian_cover_map_from_qmd.aprx`, `output/huc12_riparian_cover.lyrx` |
+| ArcGIS Pro summary | Planned: `output/riparian_modelbuilder.gdb` and a CSV export |
+| ArcGIS Pro project and model | Project saved under `GIS/`; `arcgis_toolboxes/riparian_analysis.atbx` (model `clipMaskTabulate`); exported Python will be saved under `output/` after validation |
 
 # Other resources
 

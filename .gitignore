@@ -63,3 +63,4 @@ _quarto.yml
 # Local GIS inputs and generated products (at any directory depth)
 **/data/
 **/output/
+**/esri_stuff/
