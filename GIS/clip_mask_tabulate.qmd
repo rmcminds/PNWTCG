@@ -9,6 +9,9 @@ format:
   html:
     toc: true
     css: ../website/css/gis-output.css
+    include-in-header: ../website/js/workflow-selector-head.html
+resources:
+  - ../website/js/workflow-selector.js
 engine: knitr
 execute:
   enabled: true
@@ -40,24 +43,29 @@ The mask is layer 0 of [WDFW's public Riparian Management Zones (RMZ) service](h
 The query is spatially filtered to the demo HUCs' bounding box. The exact
 watershed clip happens in both workflows below.
 
+Choose one or two implementations to compare throughout the stages. Options
+that are not implemented yet are marked as placeholders.
+
+::: {.workflow-selector data-options="arcgis=ArcGIS instructions;python-arcgis=Python + ArcGIS;r-arcgis=R + ArcGIS (reticulate);python=Pure Python (OGR + GEOS);r=Pure R (sf + terra)" data-default-left="arcgis" data-default-right="r"}
+:::
+
 ## Stage 1: Workflow overview
 
 Stage 2 prepares shared input files with R. The ArcGIS workflow is built and
-run in ModelBuilder; after it is ready, its exported Python will be added to the
-middle column and used to call the model from Quarto. The R implementation is
-shown alongside it for comparison.
+run in ModelBuilder; its exported Python implementation is planned for a later
+update. The R implementation is shown alongside it for comparison.
 
 ::::: {.paired-workflow}
 :::: {.columns}
-::: {.column}
+::: {.column data-workflow="arcgis"}
 **ArcGIS Pro / ModelBuilder**
 
 The model will be authored and run in ArcGIS Pro. See the stage-specific
 instructions below.
 :::
 
-::: {.column}
-**Python / exported model**
+::: {.column data-workflow="python-arcgis"}
+**Python + ArcGIS**
 
 ```python
 # Placeholder: add the Python exported from the ModelBuilder model.
@@ -65,7 +73,7 @@ instructions below.
 ```
 :::
 
-::: {.column}
+::: {.column data-workflow="r"}
 **R / `sf` + `terra`**
 
 ```{r}
@@ -78,6 +86,19 @@ box::use(
   units[set_units, drop_units]
 )
 ```
+:::
+
+::: {.column data-workflow="r-arcgis"}
+**R + ArcGIS / `reticulate`**
+
+*Placeholder: add the hybrid R workflow that calls ArcGIS tools through
+`reticulate`.*
+:::
+
+::: {.column data-workflow="python"}
+**Pure Python / OGR + GEOS**
+
+*Placeholder: add the standalone Python workflow using OGR and GEOS.*
 :::
 ::::
 :::::
@@ -174,11 +195,11 @@ for (i in seq_along(raster_paths)) {
 })
 ```
 
-## Stage 3: Set up the ArcGIS Pro model
+## Stage 3: Set up the workspace
 
 ::::: {.paired-workflow}
 :::: {.columns}
-::: {.column}
+::: {.column data-workflow="arcgis"}
 **ArcGIS Pro / ModelBuilder instructions**
 
 Create a new ArcGIS Pro project from the **Map** template so it opens with a
@@ -199,8 +220,8 @@ canvas. Rename the resulting data variables `HUC12_input`, `RMZ_input`,
 we will expose the inputs after the model runs successfully in ArcGIS Pro.
 :::
 
-::: {.column}
-**Python / exported model**
+::: {.column data-workflow="python-arcgis"}
+**Python + ArcGIS**
 
 ```python
 # Placeholder: add the ModelBuilder export and Quarto invocation after the
@@ -208,7 +229,7 @@ we will expose the inputs after the model runs successfully in ArcGIS Pro.
 ```
 :::
 
-::: {.column}
+::: {.column data-workflow="r"}
 **R / `sf` + `terra`**
 
 Read the input files prepared in Stage 2 into R. Later R stages use these
@@ -232,6 +253,19 @@ rmz <- st_read(rmz_path, layer = "rmz", quiet = TRUE)
 rasters <- lapply(raster_paths, rast)
 ```
 :::
+
+::: {.column data-workflow="r-arcgis"}
+**R + ArcGIS / `reticulate`**
+
+*Placeholder: add the hybrid R workflow that calls ArcGIS tools through
+`reticulate`.*
+:::
+
+::: {.column data-workflow="python"}
+**Pure Python / OGR + GEOS**
+
+*Placeholder: add the standalone Python workflow using OGR and GEOS.*
+:::
 ::::
 :::::
 
@@ -242,7 +276,7 @@ mask pieces within each HUC12.
 
 ::::: {.paired-workflow}
 :::: {.columns}
-::: {.column}
+::: {.column data-workflow="arcgis"}
 **ArcGIS Pro / ModelBuilder instructions**
 
 Add **Copy Features** twice. Set the inputs to `HUC12_input` and `RMZ_input`;
@@ -257,15 +291,15 @@ Run the model. Inspect `rmz_zones` and its attribute table; it should contain a
 `HUC12` field and one row per watershed with RMZ overlap. Save the model.
 :::
 
-::: {.column}
-**Python / exported model**
+::: {.column data-workflow="python-arcgis"}
+**Python + ArcGIS**
 
 ```python
 # Placeholder: add the ModelBuilder export for repair, intersect, and dissolve.
 ```
 :::
 
-::: {.column}
+::: {.column data-workflow="r"}
 **R / `sf` + `terra`**
 
 ```{r}
@@ -280,6 +314,18 @@ zones <- st_sf(
 )
 ```
 :::
+::: {.column data-workflow="r-arcgis"}
+**R + ArcGIS / `reticulate`**
+
+*Placeholder: add the hybrid R workflow that calls ArcGIS tools through
+`reticulate`.*
+:::
+
+::: {.column data-workflow="python"}
+**Pure Python / OGR + GEOS**
+
+*Placeholder: add the standalone Python workflow using OGR and GEOS.*
+:::
 ::::
 :::::
 
@@ -291,7 +337,7 @@ Validate the ModelBuilder outputs against the R results before moving on.
 
 ::::: {.paired-workflow}
 :::: {.columns}
-::: {.column}
+::: {.column data-workflow="arcgis"}
 **ArcGIS Pro / ModelBuilder instructions**
 
 After Stage 4 runs, add **Tabulate Area** twice. Set Zone Data to `rmz_zones`
@@ -307,15 +353,15 @@ Confirm the output field names and area units. Compare the class areas and
 denominators with the R results before adding the reporting stage.
 :::
 
-::: {.column}
-**Python / exported model**
+::: {.column data-workflow="python-arcgis"}
+**Python + ArcGIS**
 
 ```python
 # Placeholder: add the exported Tabulate Area steps and model invocation.
 ```
 :::
 
-::: {.column}
+::: {.column data-workflow="r"}
 **R / `sf` + `terra`**
 
 ```{r}
@@ -367,6 +413,18 @@ summary_result <- merge(canopy_result, impervious_result, by = "HUC12")
 result <- merge(huc12, summary_result, by = "HUC12", all.x = TRUE, sort = FALSE)
 ```
 :::
+::: {.column data-workflow="r-arcgis"}
+**R + ArcGIS / `reticulate`**
+
+*Placeholder: add the hybrid R workflow that calls ArcGIS tools through
+`reticulate`.*
+:::
+
+::: {.column data-workflow="python"}
+**Pure Python / OGR + GEOS**
+
+*Placeholder: add the standalone Python workflow using OGR and GEOS.*
+:::
 ::::
 :::::
 
@@ -377,7 +435,7 @@ the tabular and spatial outputs.
 
 ::::: {.paired-workflow}
 :::: {.columns}
-::: {.column}
+::: {.column data-workflow="arcgis"}
 **ArcGIS Pro / ModelBuilder instructions**
 
 After the Tabulate Area tables have been checked, add **Copy Features** using
@@ -393,8 +451,8 @@ the table units require it. Export the final feature class as a CSV. We will
 refine these field-calculator expressions after inspecting the output tables.
 :::
 
-::: {.column}
-**Python / exported model**
+::: {.column data-workflow="python-arcgis"}
+**Python + ArcGIS**
 
 ```python
 # Placeholder: add exported joins, field calculations, outputs, and the model
@@ -402,7 +460,7 @@ refine these field-calculator expressions after inspecting the output tables.
 ```
 :::
 
-::: {.column}
+::: {.column data-workflow="r"}
 **R / `sf` + `terra`**
 
 ```{r}
@@ -417,6 +475,18 @@ st_write(
 )
 ```
 :::
+::: {.column data-workflow="r-arcgis"}
+**R + ArcGIS / `reticulate`**
+
+*Placeholder: add the hybrid R workflow that calls ArcGIS tools through
+`reticulate`.*
+:::
+
+::: {.column data-workflow="python"}
+**Pure Python / OGR + GEOS**
+
+*Placeholder: add the standalone Python workflow using OGR and GEOS.*
+:::
 ::::
 :::::
 
@@ -429,7 +499,7 @@ inspect the map and ModelBuilder workflow together.
 
 ::::: {.paired-workflow}
 :::: {.columns}
-::: {.column}
+::: {.column data-workflow="arcgis"}
 **ArcGIS Pro / map instructions**
 
 Add the final reporting feature class to the current map. Choose **Graduated
@@ -437,15 +507,15 @@ Colors** in Symbology, set the field to `forest_pct`, and choose a sequential
 yellow-green color ramp. Save the ArcGIS Pro project.
 :::
 
-::: {.column}
-**Python / project automation**
+::: {.column data-workflow="python-arcgis"}
+**Python + ArcGIS**
 
 ```python
 # Placeholder: add ArcPy project/map automation here if needed.
 ```
 :::
 
-::: {.column}
+::: {.column data-workflow="r"}
 **R / Leaflet**
 
 ```{r}
@@ -478,6 +548,18 @@ leaflet(map_data) |>
     position = "bottomright"
   )
 ```
+:::
+::: {.column data-workflow="r-arcgis"}
+**R + ArcGIS / `reticulate`**
+
+*Placeholder: add the hybrid R workflow that calls ArcGIS tools through
+`reticulate`.*
+:::
+
+::: {.column data-workflow="python"}
+**Pure Python / OGR + GEOS**
+
+*Placeholder: add the standalone Python workflow using OGR and GEOS.*
 :::
 ::::
 :::::
